@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, ReactNode, useEffect, useCallback, useRef } from 'react';
-import { ProcessedSchedule, RoomData, Instructor, HolidayData, InstitutionalReference, ExtraHoursConfig } from '../types';
+import { ProcessedSchedule, RoomData, Instructor, HolidayData, InstitutionalReference, ExtraHoursConfig, NrcCatalogEntry } from '../types';
 import { AppSettings, DEFAULT_SETTINGS } from '../types/settings';
 import { supabase } from '../supabaseClient';
 import { validateInstructorWeek } from '../services/auditService';
@@ -52,6 +52,7 @@ interface DataContextType {
   allSchedules: ProcessedSchedule[];
   refreshData: () => Promise<void>;
   uploadSchedulesToSupabase: (data: {
+    nrcCatalog?: NrcCatalogEntry[];
     schedules: ProcessedSchedule[];
     instructors: Instructor[];
     rooms: RoomData[];
@@ -65,6 +66,15 @@ interface DataContextType {
   // Cloud CRUD
   saveScheduleCloud: (schedule: ProcessedSchedule | ProcessedSchedule[]) => Promise<void>;
   deleteScheduleCloud: (id: string | string[]) => Promise<void>;
+  /** Fichas de NRC conocidos del periodo activo (tabla nrc_catalog), tengan o no filas de programación. */
+  nrcCatalog: NrcCatalogEntry[];
+  upsertNrcCatalog: (entries: NrcCatalogEntry[], source?: string) => Promise<void>;
+  /**
+   * Elimina filas de programación (Gestión de Registro Base). Antes de borrar guarda la ficha de
+   * su NRC en nrc_catalog, para que un NRC que se quede sin filas siga siendo "conocido" y se le
+   * pueda ingresar programación. Devuelve false si no se pudo (no se elimina nada).
+   */
+  removeScheduleRows: (rows: ProcessedSchedule[]) => Promise<boolean>;
   saveInstructorCloud: (instructor: Instructor) => Promise<void>;
   deleteInstructorCloud: (id: string) => Promise<void>;
   bulkUpsertInstructors: (list: Instructor[]) => Promise<void>;
@@ -180,6 +190,52 @@ export const mapSchedFromDB = (dbItem: any): ProcessedSchedule => ({
   tempHEInstructorId: dbItem.temp_he_instructor_id || ''
 });
 
+const mapCatalogFromDB = (d: any): NrcCatalogEntry => ({
+  periodo: d.periodo || '',
+  nrc: d.nrc || '',
+  courseCode: d.course_code || '',
+  courseName: d.course_name || '',
+  block: d.block || '',
+  career: d.career || '',
+  codCarrera: d.cod_carrera || '',
+  activity: d.activity || '',
+  meetingType: d.meeting_type || '',
+  semestre: d.semestre || '',
+  aforo: Number(d.aforo) || 0
+});
+
+const mapCatalogToDB = (e: NrcCatalogEntry) => ({
+  periodo: e.periodo,
+  nrc: e.nrc,
+  course_code: e.courseCode || null,
+  course_name: e.courseName || null,
+  block: e.block || null,
+  career: e.career || null,
+  cod_carrera: e.codCarrera || null,
+  activity: e.activity || null,
+  meeting_type: e.meetingType || null,
+  semestre: e.semestre || null,
+  aforo: e.aforo || 0
+});
+
+/** Una ficha por (periodo, NRC) a partir de filas académicas (ignora tareas administrativas y NRC sin identificar). */
+const catalogEntriesFromRows = (rows: ProcessedSchedule[]): NrcCatalogEntry[] => {
+  const map = new Map<string, NrcCatalogEntry>();
+  rows.forEach(r => {
+    const nrc = (r.nrc || '').trim();
+    const periodo = (r.periodo || '').trim();
+    if (r.isAdministrative || !nrc || nrc === '0000' || nrc === '-' || !periodo) return;
+    const key = `${periodo}|${nrc}`;
+    if (map.has(key)) return;
+    map.set(key, {
+      periodo, nrc, courseCode: r.courseCode || '', courseName: r.courseName || '', block: r.block || '',
+      career: r.career || '', codCarrera: r.codCarrera || '', activity: r.activity || '',
+      meetingType: r.meetingType || '', semestre: r.semestre || '', aforo: r.aforo || 0
+    });
+  });
+  return [...map.values()];
+};
+
 const mapInstructorToDB = (inst: Instructor) => ({
   id: inst.id,
   name: inst.name,
@@ -244,6 +300,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [schedules, setSchedules] = useState<ProcessedSchedule[]>([]);
   const [globalSchedulesSummary, setGlobalSchedulesSummary] = useState<ProcessedSchedule[]>([]);
   const [administrativeTasks, setAdministrativeTasks] = useState<ProcessedSchedule[]>([]);
+  const [nrcCatalog, setNrcCatalog] = useState<NrcCatalogEntry[]>([]);
   const [rooms, setRooms] = useState<RoomData[]>([]);
   const [instructors, setInstructors] = useState<Instructor[]>([]);
   const [holidays, setHolidays] = useState<HolidayData[]>([]);
@@ -519,6 +576,30 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         setCareers(allDbCareers);
       }
 
+      // Fetch catálogo de NRC conocidos (ficha por NRC, con o sin filas de programación).
+      // Tolerante a fallos: si la tabla no está disponible el resto de la app sigue igual.
+      try {
+        let catalogRows: any[] = [];
+        let catOffset = 0;
+        const catLimit = 1000;
+        let catLast = 0;
+        do {
+          const { data: catData, error: catError } = await supabase
+            .from('nrc_catalog')
+            .select('*')
+            .eq('periodo', ACTIVE_PERIODO)
+            .order('nrc')
+            .range(catOffset, catOffset + catLimit - 1);
+          if (catError) throw catError;
+          catalogRows = [...catalogRows, ...(catData || [])];
+          catLast = catData?.length || 0;
+          catOffset += catLimit;
+        } while (catLast === catLimit);
+        setNrcCatalog(catalogRows.map(mapCatalogFromDB));
+      } catch (catalogError) {
+        console.warn('No se pudo cargar nrc_catalog:', catalogError);
+      }
+
       // Fetch Instructors
       // Fetch Instructors
       let allDbInstructors: any[] = [];
@@ -656,6 +737,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, []);
 
   const uploadSchedulesToSupabase = useCallback(async (data: {
+    nrcCatalog?: NrcCatalogEntry[];
     schedules: ProcessedSchedule[];
     instructors: Instructor[];
     rooms: RoomData[];
@@ -750,6 +832,20 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         if (batchError) throw batchError;
       }
 
+      // Ficha de TODOS los NRC del archivo (incluye los que no traen horario y por eso no llegaron
+      // a schedules). Un fallo aquí no debe tumbar la carga de horarios que ya se aplicó.
+      if (data.nrcCatalog && data.nrcCatalog.length > 0) {
+        try {
+          const stamp = new Date().toISOString();
+          const catPayload = data.nrcCatalog.map(e => ({ ...mapCatalogToDB(e), source: 'upload', updated_at: stamp }));
+          for (let i = 0; i < catPayload.length; i += chunkSize) {
+            const { error: catError } = await supabase.from('nrc_catalog').upsert(catPayload.slice(i, i + chunkSize), { onConflict: 'periodo,nrc' });
+            if (catError) throw catError;
+          }
+        } catch (catalogError) {
+          console.warn('No se pudo actualizar nrc_catalog al cargar la BD:', catalogError);
+        }
+      }
 
       // 4. Actualizar Estado Local
       await refreshData();
@@ -1454,6 +1550,42 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     return deleteScheduleCloud(id);
   }, [isSimulationMode, deleteScheduleCloud]);
 
+  const upsertNrcCatalog = useCallback(async (entries: NrcCatalogEntry[], source: string = 'app') => {
+    if (entries.length === 0) return;
+    const stamp = new Date().toISOString();
+    const payload = entries.map(e => ({ ...mapCatalogToDB(e), source, updated_at: stamp }));
+    const chunk = 500;
+    for (let i = 0; i < payload.length; i += chunk) {
+      const { error } = await supabase.from('nrc_catalog').upsert(payload.slice(i, i + chunk), { onConflict: 'periodo,nrc' });
+      if (error) throw error;
+    }
+    setNrcCatalog(prev => {
+      const map = new Map<string, NrcCatalogEntry>(prev.map(e => [`${e.periodo}|${e.nrc}`, e] as [string, NrcCatalogEntry]));
+      entries.filter(e => e.periodo === ACTIVE_PERIODO).forEach(e => map.set(`${e.periodo}|${e.nrc}`, e));
+      return [...map.values()].sort((a, b) => a.nrc.localeCompare(b.nrc));
+    });
+  }, []);
+
+  const removeScheduleRows = useCallback(async (rows: ProcessedSchedule[]): Promise<boolean> => {
+    if (rows.length === 0) return true;
+    const ids = rows.map(r => r.id);
+    // En simulación solo se toca el estado local (no hay nada que recordar en la BD real).
+    if (isSimulationMode) {
+      await deleteScheduleCloudWrapper(ids);
+      return true;
+    }
+    try {
+      // Primero la ficha del NRC: si falla, no se elimina nada y no se pierde el rastro del NRC.
+      await upsertNrcCatalog(catalogEntriesFromRows(rows), 'delete');
+    } catch (e: any) {
+      console.error('Error guardando la ficha del NRC antes de eliminar:', e);
+      notify('No se eliminó: no se pudo guardar la ficha del NRC (' + (e?.message || e) + ').', 'error');
+      return false;
+    }
+    await deleteScheduleCloud(ids);
+    return true;
+  }, [isSimulationMode, deleteScheduleCloudWrapper, deleteScheduleCloud, upsertNrcCatalog, notify]);
+
   const saveScenario = useCallback(async (name: string, description: string = '', metadata: any = null) => {
     try {
       const scenarioData = [...simulationSchedules, ...simulationAdmin].map(stripViewFlags);
@@ -1716,6 +1848,9 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     saveScheduleCloud: saveScheduleCloudWrapper,
     deleteScheduleCloud: deleteScheduleCloudWrapper,
+    nrcCatalog,
+    upsertNrcCatalog,
+    removeScheduleRows,
 
     saveInstructorCloud, deleteInstructorCloud, bulkUpsertInstructors,
     saveRoomCloud, deleteRoomCloud, bulkUpsertRooms,
@@ -1755,7 +1890,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     isSimulationMode, simulationSchedules, schedules, simulationAdmin, administrativeTasks,
     searchSchedules, rooms, instructors, holidays, institutionalReferences,
     isLoading, hasInitialData, error, refreshData, uploadSchedulesToSupabase,
-    saveScheduleCloudWrapper, deleteScheduleCloudWrapper,
+    saveScheduleCloudWrapper, deleteScheduleCloudWrapper, nrcCatalog, upsertNrcCatalog, removeScheduleRows,
     saveInstructorCloud, deleteInstructorCloud, bulkUpsertInstructors,
     saveRoomCloud, deleteRoomCloud, bulkUpsertRooms,
     saveAttendanceTracking, getAttendanceTracking, uploadInstitutionalReference,

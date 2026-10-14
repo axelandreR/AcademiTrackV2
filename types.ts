@@ -142,6 +142,25 @@ export interface ProcessedSchedule {
   tempHEInstructorId?: string;
 }
 
+/**
+ * Ficha de un NRC conocido (tabla nrc_catalog). Permite saber que el NRC existe aunque no tenga
+ * filas de programación en `schedules` (sin horario en el archivo de origen, o con todas sus
+ * filas eliminadas) y ofrecer "ingresar programación" en Gestión de Registro Base.
+ */
+export interface NrcCatalogEntry {
+  periodo: string;
+  nrc: string;
+  courseCode: string;
+  courseName: string;
+  block: string;
+  career: string;
+  codCarrera?: string;
+  activity: string;
+  meetingType: string;
+  semestre: string;
+  aforo: number;
+}
+
 export type ViewType = 'Bloque' | 'Aula' | 'Instructor' | 'Simulacion';
 export type AppMode = 'landing' | 'schedule' | 'reports' | 'editor' | 'instructors_manager' | 'rooms_manager' | 'progress';
 

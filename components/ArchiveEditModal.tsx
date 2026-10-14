@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { X, Save, User, Clock, Calendar, MapPin, Hash, AlertTriangle, RefreshCw, Trash2, Scissors } from 'lucide-react';
+import { X, Save, User, Clock, Calendar, MapPin, Hash, AlertTriangle, RefreshCw, Trash2, Scissors, PlusCircle } from 'lucide-react';
 import { ProcessedSchedule, Instructor, HolidayData } from '../types';
 import { useData } from '../context/DataContext';
 import { DAYS_OF_WEEK } from '../constants';
@@ -9,6 +9,8 @@ interface ArchiveEditModalProps {
     onClose: () => void;
     onSave: (record: ProcessedSchedule | ProcessedSchedule[]) => Promise<void>;
     schedule: ProcessedSchedule | null;
+    /** Modo "ingresar programación": `schedule` es un borrador (nueva fila de un NRC), no un registro existente. */
+    isNew?: boolean;
 }
 
 const toDateInput = (d?: Date | string) => {
@@ -18,7 +20,7 @@ const toDateInput = (d?: Date | string) => {
     return date.toISOString().split('T')[0];
 };
 
-const ArchiveEditModal: React.FC<ArchiveEditModalProps> = ({ isOpen, onClose, onSave, schedule }) => {
+const ArchiveEditModal: React.FC<ArchiveEditModalProps> = ({ isOpen, onClose, onSave, schedule, isNew = false }) => {
     const { instructors, holidays } = useData();
     const [formData, setFormData] = useState<Partial<ProcessedSchedule>>({});
     const [isSaving, setIsSaving] = useState(false);
@@ -125,6 +127,26 @@ const ArchiveEditModal: React.FC<ArchiveEditModalProps> = ({ isOpen, onClose, on
             return;
         }
 
+        if (isNew) {
+            if (!formData.startTime || !formData.endTime) {
+                alert("Indica la hora de inicio y la hora de fin.");
+                return;
+            }
+            const toMin = (t: string) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+            if (toMin(formData.endTime) <= toMin(formData.startTime)) {
+                alert("La hora de fin debe ser posterior a la hora de inicio.");
+                return;
+            }
+            if (!formData.startDate || !formData.endDate) {
+                alert("Indica la fecha de inicio y la fecha de fin.");
+                return;
+            }
+            if (formData.endDate < formData.startDate) {
+                alert("La fecha de fin no puede ser anterior a la de inicio.");
+                return;
+            }
+        }
+
         if (splitEnabled) {
             if (!splitDate) {
                 alert("Selecciona la fecha desde la cual aplican los nuevos valores.");
@@ -183,12 +205,14 @@ const ArchiveEditModal: React.FC<ArchiveEditModalProps> = ({ isOpen, onClose, on
                 {/* Header */}
                 <div className="px-8 py-6 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
                     <div className="flex items-center gap-3">
-                        <div className="p-2 bg-blue-600 rounded-xl text-white">
-                            <RefreshCw size={20} />
+                        <div className={`p-2 rounded-xl text-white ${isNew ? 'bg-emerald-600' : 'bg-blue-600'}`}>
+                            {isNew ? <PlusCircle size={20} /> : <RefreshCw size={20} />}
                         </div>
                         <div>
-                            <h3 className="text-lg font-black text-slate-900 leading-none">Editar Bloque Maestro</h3>
-                            <p className="text-xs text-slate-400 font-bold mt-1 uppercase tracking-wider">Ajuste de Registro Base</p>
+                            <h3 className="text-lg font-black text-slate-900 leading-none">{isNew ? 'Ingresar Programación' : 'Editar Bloque Maestro'}</h3>
+                            <p className="text-xs text-slate-400 font-bold mt-1 uppercase tracking-wider">
+                                {isNew ? `NRC ${schedule.nrc} · ${schedule.courseName || 'Sin nombre'}` : 'Ajuste de Registro Base'}
+                            </p>
                         </div>
                     </div>
                     <button onClick={onClose} className="p-2 hover:bg-slate-200 rounded-full transition-colors text-slate-400">
@@ -206,8 +230,9 @@ const ArchiveEditModal: React.FC<ArchiveEditModalProps> = ({ isOpen, onClose, on
                                 <Hash className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-300" size={16} />
                                 <input
                                     value={formData.nrc}
+                                    disabled={isNew}
                                     onChange={e => setFormData({ ...formData, nrc: e.target.value })}
-                                    className="w-full pl-10 pr-4 py-3 bg-slate-100 border-transparent rounded-2xl text-sm font-bold focus:bg-white focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 transition-all outline-none"
+                                    className="w-full pl-10 pr-4 py-3 bg-slate-100 border-transparent rounded-2xl text-sm font-bold focus:bg-white focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 transition-all outline-none disabled:opacity-60 disabled:cursor-not-allowed"
                                 />
                             </div>
                         </div>
@@ -309,7 +334,8 @@ const ArchiveEditModal: React.FC<ArchiveEditModalProps> = ({ isOpen, onClose, on
                         )}
                     </div>
 
-                    {/* Dividir Vigencia */}
+                    {/* Dividir Vigencia (no aplica a una fila nueva: no hay un bloque anterior que dividir) */}
+                    {!isNew && (
                     <div className={`rounded-[24px] border p-6 space-y-4 transition-colors ${splitEnabled ? 'bg-violet-50 border-violet-200' : 'bg-slate-50 border-slate-100'}`}>
                         <label className="flex items-start gap-3 cursor-pointer">
                             <input
@@ -348,6 +374,7 @@ const ArchiveEditModal: React.FC<ArchiveEditModalProps> = ({ isOpen, onClose, on
                             </div>
                         )}
                     </div>
+                    )}
 
                     {/* Horario y Ambiente */}
                     {splitEnabled && (
@@ -456,12 +483,12 @@ const ArchiveEditModal: React.FC<ArchiveEditModalProps> = ({ isOpen, onClose, on
                     <button
                         onClick={handleSubmit}
                         disabled={isSaving}
-                        className={`px-10 py-3 text-white text-xs font-black rounded-2xl shadow-xl transition-all flex items-center gap-2 disabled:opacity-50 active:scale-95 uppercase tracking-widest ${splitEnabled ? 'bg-violet-600 hover:bg-violet-700 shadow-violet-200' : 'bg-slate-900 hover:bg-slate-800 shadow-slate-200'}`}
+                        className={`px-10 py-3 text-white text-xs font-black rounded-2xl shadow-xl transition-all flex items-center gap-2 disabled:opacity-50 active:scale-95 uppercase tracking-widest ${splitEnabled ? 'bg-violet-600 hover:bg-violet-700 shadow-violet-200' : isNew ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-200' : 'bg-slate-900 hover:bg-slate-800 shadow-slate-200'}`}
                     >
                         {isSaving ? (
                             <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
                         ) : splitEnabled ? <Scissors size={18} /> : <Save size={18} />}
-                        {splitEnabled ? 'Dividir y Guardar' : 'Guardar Cambios'}
+                        {splitEnabled ? 'Dividir y Guardar' : isNew ? 'Guardar Programación' : 'Guardar Cambios'}
                     </button>
                 </div>
             </div>

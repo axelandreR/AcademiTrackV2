@@ -1,8 +1,10 @@
 import * as XLSX from 'xlsx';
-import { ProcessedSchedule, RoomData, Instructor, HolidayData, InstitutionalReference, ScheduleCategory, ModalityType } from '../types';
+import { ProcessedSchedule, RoomData, Instructor, HolidayData, InstitutionalReference, ScheduleCategory, ModalityType, NrcCatalogEntry } from '../types';
 import { COLORS, SEMESTER_START_DATE, SEMESTER_END_DATE, ACTIVE_PERIODO } from '../constants';
 
 export interface ParseResult {
+  /** Ficha de TODOS los NRC del archivo, incluidos los que el filtro de schedules descarta por no traer horario. */
+  nrcCatalog?: NrcCatalogEntry[];
   schedules: ProcessedSchedule[];
   rooms: RoomData[];
   instructors: Instructor[];
@@ -70,6 +72,26 @@ const mapInstructorRow = (i: any): Instructor => {
 // El código de programa (ej. "NAED") viene embebido en el BLOQUE como
 // [2 dígitos de sede][4 letras de cod_carrera][resto], ej. "06NAEDE201" -> "NAED".
 // Se usa quando el archivo no trae una columna CARRERA explícita.
+/** Una ficha por (periodo, NRC) con los datos de su primera fila que traiga nombre de curso. */
+export const buildNrcCatalog = (rows: ProcessedSchedule[]): NrcCatalogEntry[] => {
+  const map = new Map<string, NrcCatalogEntry>();
+  rows.forEach(r => {
+    const nrc = String(r.nrc || '').trim();
+    const periodo = String(r.periodo || '').trim();
+    if (!nrc || nrc === '-' || nrc === '0000' || !periodo || periodo === 'SIN_PERIODO') return;
+    const key = `${periodo}|${nrc}`;
+    const prev = map.get(key);
+    if (prev && prev.courseName) return;
+    map.set(key, {
+      periodo, nrc,
+      courseCode: r.courseCode || '', courseName: r.courseName || '', block: r.block || '',
+      career: r.career || '', codCarrera: r.codCarrera || '', activity: r.activity || '',
+      meetingType: r.meetingType || '', semestre: r.semestre || '', aforo: r.aforo || 0
+    });
+  });
+  return [...map.values()];
+};
+
 const extractCodCarreraFromBloque = (bloque: string, careersMap: Record<string, string>): string => {
   const candidate = (bloque || '').trim().slice(2, 6).toUpperCase();
   return careersMap[candidate] !== undefined ? candidate : '';
@@ -126,7 +148,7 @@ export const parseExcelFile = async (file: File, careersMap: Record<string, stri
 
         const nrcSessionCounter = new Map<string, number>();
 
-        const schedules = schedJson.map((item, index) => {
+        const parsedRows = schedJson.map((item, index) => {
           const days: string[] = [];
           const isMarked = (key: string) => {
             const val = String(item[key] || '').trim().toUpperCase();
@@ -203,14 +225,20 @@ export const parseExcelFile = async (file: File, careersMap: Record<string, stri
               String(mapFuzzy(item, ['TIPO_REUNION', 'MODALIDAD']) || '').toUpperCase().includes('REMT'))
               ? 'virtual' : 'presencial' as ModalityType
           };
-        }).filter(item =>
+        });
+
+        const schedules = parsedRows.filter(item =>
           // RELAJAMOS EL FILTRO: Solo exigimos que tenga horas para no perder carga
           (item.weeklyHours > 0 || (item.days.length > 0 && item.startTime)) &&
           item.startDate instanceof Date && !isNaN(item.startDate.getTime())
         );
 
+        // Los NRC que el filtro descartó (sin horas ni días/hora: "sin programación") no llegan a
+        // schedules, pero su ficha sí se conserva en nrc_catalog para poder ingresarles programación.
+        const nrcCatalog = buildNrcCatalog(parsedRows);
 
-        resolve({ schedules, rooms, instructors, holidays });
+
+        resolve({ schedules, rooms, instructors, holidays, nrcCatalog });
       } catch (err) { reject(err); }
     };
     reader.onerror = (err) => reject(err);
