@@ -12,7 +12,7 @@ import { generateProgramacionTemplate } from '../services/templateGenerator';
 import { findMissingCatalogReferences, resolveInstructorForRecord } from '../services/businessRules';
 import { computeDeltaDiff } from '../services/deltaDiff';
 import DeltaReviewPanel from '../components/DeltaReviewPanel';
-import { ACTIVE_PERIODO } from '../constants';
+import { ACTIVE_PERIODOS, ACTIVE_CYCLE } from '../constants';
 
 const LandingPage: React.FC = () => {
     const navigate = useNavigate();
@@ -155,7 +155,8 @@ const LandingPage: React.FC = () => {
             };
         } else {
             const newNrcs = new Set(pendingData.schedules.map((s: any) => s.nrc));
-            const matchingExisting = schedules.filter(s => newNrcs.has(s.nrc) && !s.isAdministrative);
+            const filePeriods = new Set(pendingData.schedules.map((s: any) => s.periodo));
+            const matchingExisting = schedules.filter(s => newNrcs.has(s.nrc) && filePeriods.has(s.periodo) && !s.isAdministrative);
             return {
                 toDelete: matchingExisting.length,
                 toAdd: pendingData.schedules.length
@@ -304,7 +305,7 @@ const LandingPage: React.FC = () => {
                                 <p className="text-slate-500 font-medium">Seleccione cómo desea procesar los nuevos datos.</p>
                             </div>
 
-                            <div className={`flex items-center justify-center space-x-2 px-4 py-3 rounded-2xl text-xs font-black uppercase tracking-widest ${filePeriodos.length === 1 && filePeriodos[0] === ACTIVE_PERIODO
+                            <div className={`flex items-center justify-center space-x-2 px-4 py-3 rounded-2xl text-xs font-black uppercase tracking-widest ${filePeriodos.length > 0 && filePeriodos.every(p => ACTIVE_PERIODOS.includes(p as string))
                                 ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
                                 : 'bg-amber-50 text-amber-700 border border-amber-100'
                                 }`}>
@@ -313,7 +314,7 @@ const LandingPage: React.FC = () => {
                                     {filePeriodos.length === 0
                                         ? 'El archivo no trae periodo identificado'
                                         : `Periodo en el archivo: ${filePeriodos.join(', ')}`}
-                                    {filePeriodos.length === 1 && filePeriodos[0] !== ACTIVE_PERIODO && ` (el periodo activo es ${ACTIVE_PERIODO})`}
+                                    {filePeriodos.some(p => !ACTIVE_PERIODOS.includes(p as string)) && ` (fuera del ciclo ${ACTIVE_CYCLE.name}: ${ACTIVE_PERIODOS.join(', ')})`}
                                 </span>
                             </div>
 
@@ -503,8 +504,8 @@ const LandingPage: React.FC = () => {
                     <div className="space-y-3">
                         <div className="flex flex-wrap items-center gap-2 mb-2">
                             <div className="px-3 py-1 bg-indigo-600 text-white rounded-lg text-[10px] font-black uppercase tracking-[0.2em]">AcademiTrack v2</div>
-                            <div className="flex items-center px-3 py-1 bg-emerald-50 text-emerald-700 border border-emerald-100 rounded-lg text-[10px] font-black uppercase tracking-widest" title="La app solo carga horarios de este periodo">
-                                <Calendar size={12} className="mr-1.5" /> Periodo Activo: {ACTIVE_PERIODO}
+                            <div className="flex items-center px-3 py-1 bg-emerald-50 text-emerald-700 border border-emerald-100 rounded-lg text-[10px] font-black uppercase tracking-widest" title="La app solo carga horarios de estos periodos">
+                                <Calendar size={12} className="mr-1.5" /> Ciclo {ACTIVE_CYCLE.name}: {ACTIVE_PERIODOS.join(' · ')}
                             </div>
                             <div className="flex items-center text-slate-400 text-[10px] font-black uppercase tracking-widest"><Clock size={12} className="mr-1" /> Actualizado: {liveStats.lastUpdate}</div>
                         </div>

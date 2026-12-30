@@ -1,24 +1,28 @@
+import { SEMESTER_END_DATE } from '../constants';
 
 import { useCallback, useMemo } from 'react';
 import { useData } from '../context/DataContext';
 import { isAcademicMetaLoad, isContractualLoad, buildInstructorScheduleIndex, getInstructorSchedules, resolveInstructorByName } from '../services/businessRules';
+import { addOtherCycleRows } from '../services/otherCycle';
 import { calculateWeeklyAudit, isHolidayWeekLoadNormal } from '../services/auditCalculations';
 import { ProcessedSchedule } from '../types';
 
 export const useScheduleCalculations = (currentWeekStart: Date) => {
-    const { allSchedules, globalSchedulesSummary, instructorsByNameMap, instructorsMap, instructors, holidays, settings, extraHoursConfigsByInstructor } = useData();
+    const { allSchedules, globalSchedulesSummary, instructorsByNameMap, instructorsMap, instructors, holidays, settings, extraHoursConfigsByInstructor, otherCycleSchedules } = useData();
     // Memoizado: sin esto, era un objeto Date nuevo en CADA render, lo que le daba a
     // checkInstructorDiscrepancy (useCallback de abajo) una identidad nueva en cada render
     // — eso invalidaba el useMemo de la lista lateral de instructores en SchedulePage.tsx
     // en cada render (no solo cuando los datos realmente cambian), causando un bucle de
     // re-render que repetía indefinidamente el escaneo caro de coincidencia por nombre.
-    const semesterEndDate = useMemo(() => new Date(settings['semester_end_date'] || '2027-01-17'), [settings]);
+    const semesterEndDate = useMemo(() => new Date(SEMESTER_END_DATE), [settings]);
 
     // Índices O(n) instructorId -> horarios (ver businessRules.ts). checkInstructorDiscrepancy
     // se llama una vez POR INSTRUCTOR desde la sidebar; sin esto, cada llamada hacía un
     // allSchedules.filter(belongsToInstructor) completo -> O(instructores × horarios) en total.
     const allSchedulesIndex = useMemo(() => buildInstructorScheduleIndex<ProcessedSchedule>(allSchedules), [allSchedules]);
     const summaryIndex = useMemo(() => buildInstructorScheduleIndex<ProcessedSchedule>(globalSchedulesSummary), [globalSchedulesSummary]);
+
+    const otherIndex = useMemo(() => buildInstructorScheduleIndex<ProcessedSchedule>(otherCycleSchedules), [otherCycleSchedules]);
 
     // Use summary if available (for sidebar), otherwise fall back to allSchedules (which might be empty if lazy)
     // Actually, allSchedules is "current view", globalSchedulesSummary is "all data lite".
@@ -34,6 +38,10 @@ export const useScheduleCalculations = (currentWeekStart: Date) => {
         let instSchedules = getInstructorSchedules<ProcessedSchedule>(inst, allSchedulesIndex);
         if (instSchedules.length === 0 && globalSchedulesSummary.length > 0) {
             instSchedules = getInstructorSchedules<ProcessedSchedule>(inst, summaryIndex);
+        }
+
+        if (instSchedules.length > 0) {
+            instSchedules = addOtherCycleRows(instSchedules, getInstructorSchedules<ProcessedSchedule>(inst, otherIndex));
         }
 
         const instExtraHoursConfig = extraHoursConfigsByInstructor[inst.id] || null;
@@ -65,7 +73,7 @@ export const useScheduleCalculations = (currentWeekStart: Date) => {
 
         if (week.hasDailyBreach) return true;
         return Math.abs(real - meta) > 0.01;
-    }, [instructorsMap, instructorsByNameMap, instructors, holidays, currentWeekStart, semesterEndDate, allSchedulesIndex, summaryIndex, globalSchedulesSummary, extraHoursConfigsByInstructor]);
+    }, [instructorsMap, instructorsByNameMap, instructors, holidays, currentWeekStart, semesterEndDate, allSchedulesIndex, summaryIndex, otherIndex, globalSchedulesSummary, extraHoursConfigsByInstructor]);
 
     return { checkInstructorDiscrepancy };
 };

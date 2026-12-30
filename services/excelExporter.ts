@@ -18,8 +18,6 @@ interface ExcelExportParams {
   extraHoursConfig?: any;
 }
 
-const SEMESTER_LIMIT_START = SEMESTER_START_DATE;
-const SEMESTER_LIMIT_END = SEMESTER_END_DATE;
 
 const timeToMin = (t: string) => {
   if (!t) return -1;
@@ -582,8 +580,8 @@ export const generateFullPeriodHEExcel = async ({ instructorName, instructorType
   } else {
     const starts = allSchedules.map(s => s.startDate.getTime());
     const ends = allSchedules.map(s => s.endDate.getTime());
-    const rangeStart = new Date(Math.max(Math.min(...starts), SEMESTER_LIMIT_START.getTime()));
-    const rangeEnd = new Date(Math.min(Math.max(...ends), SEMESTER_LIMIT_END.getTime()));
+    const rangeStart = new Date(Math.max(Math.min(...starts), SEMESTER_START_DATE.getTime()));
+    const rangeEnd = new Date(Math.min(Math.max(...ends), SEMESTER_END_DATE.getTime()));
     // Alinear al lunes de esa semana, igual que el resto de la app.
     const weekStart = new Date(rangeStart);
     const dow = weekStart.getDay();
@@ -665,16 +663,16 @@ export const generateScheduleExcel = async ({ data, type, itemName, scope, custo
     startLimit = new Date(customStartDate + 'T00:00:00');
     endLimit = new Date(customEndDate + 'T23:59:59');
   } else if (scope === 'allWeeks') {
-    startLimit = new Date(SEMESTER_LIMIT_START);
-    endLimit = new Date(SEMESTER_LIMIT_END);
+    startLimit = new Date(SEMESTER_START_DATE);
+    endLimit = new Date(SEMESTER_END_DATE);
   } else if (allDates.length > 0) {
     const minD = Math.min(...allDates);
     const maxD = Math.max(...allDates);
-    startLimit = new Date(Math.max(minD, SEMESTER_LIMIT_START.getTime()));
-    endLimit = new Date(Math.min(maxD, SEMESTER_LIMIT_END.getTime()));
+    startLimit = new Date(Math.max(minD, SEMESTER_START_DATE.getTime()));
+    endLimit = new Date(Math.min(maxD, SEMESTER_END_DATE.getTime()));
   } else {
-    startLimit = new Date(SEMESTER_LIMIT_START);
-    endLimit = new Date(SEMESTER_LIMIT_END);
+    startLimit = new Date(SEMESTER_START_DATE);
+    endLimit = new Date(SEMESTER_END_DATE);
   }
 
   const getStartOfWeek = (d: Date) => {

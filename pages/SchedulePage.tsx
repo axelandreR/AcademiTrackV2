@@ -12,7 +12,7 @@ import ExportModal from '../components/ExportModal';
 import { useData } from '../context/DataContext';
 import { ProcessedSchedule, ViewType, AppMode, ScheduleCategory, ModalityType, ExportConfig } from '../types';
 import { isAcademicMetaLoad, isContractualLoad, normalizeNameKey, belongsToInstructor, buildInstructorScheduleIndex, getInstructorSchedules, resolveInstructorByName, isNonPhysicalRoom } from '../services/businessRules';
-import { DAYS_OF_WEEK, SEMESTER_START_DATE, SEMESTER_END_DATE, CUT_OFF_DATE, ACTIVE_PERIODO } from '../constants';
+import { DAYS_OF_WEEK, SEMESTER_START_DATE, SEMESTER_END_DATE, CUT_OFF_DATE, ACTIVE_PERIODOS } from '../constants';
 import { buildInstructorEmailSummary } from '../services/instructorEmailSummary';
 import InstructorEmailModal from '../components/InstructorEmailModal';
 import SkeletonGrid from '../components/SkeletonGrid';
@@ -45,7 +45,7 @@ const SchedulePage: React.FC = () => {
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
     const {
-        allSchedules, data, administrativeTasks, rooms, instructors, holidays,
+        allSchedules, data, administrativeTasks, rooms, instructors, holidays, otherCycleSchedules,
         saveScheduleCloud, deleteScheduleCloud, saveRoomCloud,
         instructorsByNameMap, instructorsMap, roomsMap, settings, loadSchedulesForFilter, globalSchedulesSummary,
         startSimulation, isSimulationMode
@@ -432,6 +432,18 @@ const SchedulePage: React.FC = () => {
         });
     }, [allSchedules, viewType, selectedFilter, selectedInstructorId, instructorsMap, instructorsByNameMap, instructors]);
 
+    // Clases de otros ciclos en las mismas fechas (solo Docente y Ambiente), para ver cruces.
+    const otherCycleData = useMemo(() => {
+        if (!selectedFilter || (viewType !== 'Instructor' && viewType !== 'Aula')) return [];
+        const selectedInstructor = viewType === 'Instructor'
+            ? (selectedInstructorId ? instructorsMap[selectedInstructorId] : resolveInstructorByName(selectedFilter, instructorsByNameMap, instructors))
+            : undefined;
+        return otherCycleSchedules.filter(s => {
+            if (viewType === 'Aula') return !s.isAdministrative && !isNonPhysicalRoom(s.building) && `${s.building} - ${s.room}` === selectedFilter;
+            return selectedInstructor ? belongsToInstructor(selectedInstructor, s) : s.instructor === selectedFilter;
+        });
+    }, [otherCycleSchedules, viewType, selectedFilter, selectedInstructorId, instructorsMap, instructorsByNameMap, instructors]);
+
     // Resumen para correo: tabla de asignaciones + variaciones del patrón de días a lo
     // largo del periodo (ver services/scheduleVariations.ts). Ejecución perezosa: solo se
     // calcula si el modal está abierto.
@@ -442,7 +454,7 @@ const SchedulePage: React.FC = () => {
     }, [viewType, selectedFilter, selectedInstructorId, instructorsMap, instructorsByNameMap, instructors]);
     const instructorEmailSummary = useMemo(() => {
         if (!isEmailModalOpen || !resolvedEmailInstructor) return null;
-        return buildInstructorEmailSummary(resolvedEmailInstructor, filteredData, ACTIVE_PERIODO, SEMESTER_START_DATE, SEMESTER_END_DATE);
+        return buildInstructorEmailSummary(resolvedEmailInstructor, filteredData, ACTIVE_PERIODOS.join(', '), SEMESTER_START_DATE, SEMESTER_END_DATE);
     }, [isEmailModalOpen, resolvedEmailInstructor, filteredData]);
 
     return (
@@ -528,6 +540,7 @@ const SchedulePage: React.FC = () => {
                             ) : (
                                 <ScheduleGrid
                                     schedules={filteredData}
+                                    otherCycleRows={otherCycleData}
                                     weekStartDate={currentWeekStart}
                                     onEditRecord={(r) => { setEditingRecord(r); setIsModalOpen(true); }}
                                     onDeleteRecord={(id) => setPendingDeleteId(id)}

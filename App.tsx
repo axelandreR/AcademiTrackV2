@@ -21,6 +21,7 @@ const ArchiveManagerPage = lazy(() => import('./pages/ArchiveManagerPage'));
 const ReportsDashboard = lazy(() => import('./components/ReportsDashboard'));
 const UserManagementPage = lazy(() => import('./pages/UserManagementPage'));
 const OccupancyPage = lazy(() => import('./pages/OccupancyPage'));
+const PeriodsPage = lazy(() => import('./pages/PeriodsPage'));
 
 const RouteFallback: React.FC = () => (
   <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-10">
@@ -94,6 +95,7 @@ const AppContent: React.FC = () => {
           <Route path="/archive" element={<ArchiveManagerPage />} />
           <Route path="/users" element={<UserManagementPage />} />
           <Route path="/occupancy" element={<OccupancyPage />} />
+          <Route path="/periods" element={<PeriodsPage />} />
           <Route path="/reports" element={
             // ReportsDashboard necesita props, idealmente también debería usar Context
             // Por ahora le pasamos los datos del context

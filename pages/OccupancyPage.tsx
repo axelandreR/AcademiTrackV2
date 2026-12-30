@@ -45,8 +45,7 @@ const OccupancyPage: React.FC = () => {
     // Mismo fin de semestre configurable que usa el resto de reportes (settings.semester_end_date)
     // — se usa como default del rango de Ocupabilidad mientras no se configure uno propio.
     const semesterEnd = useMemo(() => {
-        const raw = settings['semester_end_date'];
-        return raw ? new Date(raw) : new Date(SEMESTER_END_DATE);
+        return new Date(SEMESTER_END_DATE);
     }, [settings]);
 
     // Rango de fechas propio del reporte de Ocupabilidad — por defecto todo el semestre,

@@ -3,8 +3,10 @@ import { ProcessedSchedule, RoomData, Instructor, HolidayData, InstitutionalRefe
 import { AppSettings, DEFAULT_SETTINGS } from '../types/settings';
 import { supabase } from '../supabaseClient';
 import { validateInstructorWeek } from '../services/auditService';
-import { SEMESTER_START_DATE, SEMESTER_END_DATE, ACTIVE_PERIODO } from '../constants';
+import { SEMESTER_START_DATE, SEMESTER_END_DATE, ACTIVE_PERIODO, ACTIVE_PERIODOS, ACTIVE_CYCLE, applyCycle } from '../constants';
+import { AcademicCycle, CYCLES_SETTING_KEY, DEFAULT_CYCLES, LEGACY_CYCLE_ID, parseCycles, resolveCycle } from '../services/academicCycles';
 import { belongsToInstructor, findFuzzyNameMatches, isFuzzyNameMatch, normalizeNameKey, buildInstructorScheduleIndex, getInstructorSchedules, resolveInstructorByName } from '../services/businessRules';
+import { addOtherCycleRows } from '../services/otherCycle';
 import { normalizeExtraHoursConfig } from '../services/extraHoursCalculations';
 import { ApplyPlan, planSimulationApply, findDuplicateOccurrences, groupKey } from '../services/simulationReconcile';
 import Toast, { ToastState } from '../components/Toast';
@@ -24,6 +26,23 @@ const mapRoomFromDB = (r: any): RoomData => ({
   career: '',
   description: ''
 });
+
+/** Ajustes que se guardan por ciclo como "clave@idDelCiclo". */
+const PER_CYCLE_SETTINGS = ['audit_validation_cutoff_date', 'occupancy_range_start', 'occupancy_range_end'];
+
+const buildCycleSettings = (stored: Record<string, string>, cycle: AcademicCycle): Record<string, string> => {
+  const result: Record<string, string> = { ...DEFAULT_SETTINGS, ...stored };
+  result.semester_start_date = cycle.start;
+  result.semester_end_date = cycle.end;
+  PER_CYCLE_SETTINGS.forEach(key => {
+    // Las filas sin sufijo son de antes de los ciclos y pertenecen a 2026-II.
+    const value = stored[`${key}@${cycle.id}`] ?? (cycle.id === LEGACY_CYCLE_ID ? stored[key] : undefined);
+    if (value) result[key] = value;
+    else delete result[key];
+  });
+  if (!result.audit_validation_cutoff_date) result.audit_validation_cutoff_date = cycle.end;
+  return result;
+};
 
 interface DataContextType {
   schedules: ProcessedSchedule[];
@@ -123,6 +142,11 @@ interface DataContextType {
   recalculateInstructorAudit: (instructorName: string, currentSchedules: ProcessedSchedule[], instructorsList?: Instructor[]) => Promise<void>;
   syncInstructorIdInSchedules: (instructor: Instructor) => Promise<void>;
   updateAppSetting: (key: string, value: string) => Promise<void>;
+  /** Ciclos académicos configurados (ver services/academicCycles.ts). */
+  cycles: AcademicCycle[];
+  saveCycles: (next: AcademicCycle[]) => Promise<void>;
+  /** Filas de OTROS ciclos cuyas fechas caen dentro del actual. Solo para detectar cruces. */
+  otherCycleSchedules: ProcessedSchedule[];
   recalculateAllInstructorsAudit: (cutoffDate: Date) => Promise<void>;
   getAuditCutoffDate: () => Date;
   liveAuditByInstructor: Map<string, { isAuditOk: boolean; hasData: boolean; issues: { week: string; reasons: string[] }[] }>;
@@ -301,6 +325,10 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [globalSchedulesSummary, setGlobalSchedulesSummary] = useState<ProcessedSchedule[]>([]);
   const [administrativeTasks, setAdministrativeTasks] = useState<ProcessedSchedule[]>([]);
   const [nrcCatalog, setNrcCatalog] = useState<NrcCatalogEntry[]>([]);
+  const [cycles, setCycles] = useState<AcademicCycle[]>(DEFAULT_CYCLES);
+  const [otherCycleSchedules, setOtherCycleSchedules] = useState<ProcessedSchedule[]>([]);
+  // Copia en ref: la auditoría que se dispara durante la carga aún no ve el estado nuevo.
+  const otherCycleRef = React.useRef<ProcessedSchedule[]>([]);
   const [rooms, setRooms] = useState<RoomData[]>([]);
   const [instructors, setInstructors] = useState<Instructor[]>([]);
   const [holidays, setHolidays] = useState<HolidayData[]>([]);
@@ -367,7 +395,9 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     // El ID es la única fuente de verdad cuando el bloque lo trae; el fuzzy match por
     // nombre solo aplica a bloques legados sin ID (ver belongsToInstructor).
-    const instSchedules = currentSchedules.filter(s => belongsToInstructor(inst, s));
+    const ownSchedules = currentSchedules.filter(s => belongsToInstructor(inst, s));
+    const instSchedules = ownSchedules.length === 0 ? ownSchedules
+      : addOtherCycleRows(ownSchedules, otherCycleRef.current.filter(s => belongsToInstructor(inst, s)));
     let totalWeeksChecked = 0;
     let weeksOk = 0;
     const auditIssues: { week: string, reasons: string[] }[] = [];
@@ -405,10 +435,16 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   // Guarda un valor en app_settings y lo refleja de inmediato en el estado local.
   const updateAppSetting = useCallback(async (key: string, value: string) => {
-    const { error } = await supabase.from('app_settings').upsert({ key, value }, { onConflict: 'key' });
+    const storedKey = PER_CYCLE_SETTINGS.includes(key) ? `${key}@${ACTIVE_CYCLE.id}` : key;
+    const { error } = await supabase.from('app_settings').upsert({ key: storedKey, value }, { onConflict: 'key' });
     if (error) throw error;
     setSettings(prev => ({ ...prev, [key]: value }));
   }, []);
+
+  const saveCycles = useCallback(async (next: AcademicCycle[]) => {
+    await updateAppSetting(CYCLES_SETTING_KEY, JSON.stringify(next));
+    setCycles(next);
+  }, [updateAppSetting]);
 
   // Recalcula la auditoría de TODOS los instructores contra una fecha límite dada, en una
   // sola pasada indexada (ver businessRules.ts) en vez de repetir un filtro completo de
@@ -429,10 +465,14 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       current.setDate(current.getDate() + 7);
     }
 
+    const otherIndex = buildInstructorScheduleIndex<ProcessedSchedule>(otherCycleRef.current);
+
     const results = instructors
       .filter(inst => !inst.name.startsWith('INST.'))
       .map(inst => {
-        const instSchedules = getInstructorSchedules<ProcessedSchedule>(inst, index);
+        const ownSchedules = getInstructorSchedules<ProcessedSchedule>(inst, index);
+        const instSchedules = ownSchedules.length === 0 ? ownSchedules
+          : addOtherCycleRows(ownSchedules, getInstructorSchedules<ProcessedSchedule>(inst, otherIndex));
 
         let totalWeeksChecked = 0;
         let weeksOk = 0;
@@ -546,14 +586,17 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       // DO NOT FETCH SCHEDULES HERE to improve performance.
 
       // Fetch App Settings
-      const { data: settingsData } = await supabase.from('app_settings').select('*');
-      if (settingsData && settingsData.length > 0) {
-        const newSettings = { ...DEFAULT_SETTINGS };
-        settingsData.forEach((s: AppSettings) => {
-          newSettings[s.key] = s.value;
-        });
-        setSettings(newSettings);
-      }
+      const { data: settingsData, error: settingsError } = await supabase.from('app_settings').select('*');
+      // Sin los ajustes no se sabe qué periodos cargar: mejor mostrar el error que otro ciclo.
+      if (settingsError) throw settingsError;
+      const stored: Record<string, string> = {};
+      (settingsData || []).forEach((s: AppSettings) => { stored[s.key] = s.value; });
+
+      const cycleList = parseCycles(stored[CYCLES_SETTING_KEY]);
+      const cycle = resolveCycle(cycleList);
+      applyCycle(cycle); // debe ir antes de leer horarios
+      setCycles(cycleList);
+      setSettings(buildCycleSettings(stored, cycle));
 
       // Fetch Holidays
       const { data: allDbHolidays, error: holError } = await supabase.from('holidays').select('*');
@@ -587,7 +630,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           const { data: catData, error: catError } = await supabase
             .from('nrc_catalog')
             .select('*')
-            .eq('periodo', ACTIVE_PERIODO)
+            .in('periodo', ACTIVE_PERIODOS)
             .order('nrc')
             .range(catOffset, catOffset + catLimit - 1);
           if (catError) throw catError;
@@ -669,7 +712,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         const { data: schedData, error: schedError } = await supabase
           .from('schedules')
           .select('*')
-          .eq('periodo', ACTIVE_PERIODO)
+          .in('periodo', ACTIVE_PERIODOS)
           .range(schedOffset, schedOffset + schedLimit - 1);
         if (schedError) throw schedError;
         if (schedData) {
@@ -685,6 +728,38 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setSchedules(processedSchedules.filter(s => !s.isAdministrative));
       setAdministrativeTasks(processedSchedules.filter(s => s.isAdministrative));
       setGlobalSchedulesSummary(processedSchedules);
+
+      // Periodos de otros ciclos que se superponen en fechas con este. Si falla, la app
+      // sigue funcionando; solo se pierde la detección de cruces entre ciclos.
+      const otherPeriodos = cycleList.filter(c => c.id !== cycle.id).flatMap(c => c.periodos)
+        .filter(p => !ACTIVE_PERIODOS.includes(p));
+      try {
+        let otherRows: any[] = [];
+        let otherOffset = 0;
+        let otherLast = 0;
+        if (otherPeriodos.length > 0) {
+          do {
+            const { data, error: otherError } = await supabase
+              .from('schedules')
+              .select('*')
+              .in('periodo', otherPeriodos)
+              .lte('start_date', cycle.end)
+              .gte('end_date', cycle.start)
+              .order('id')
+              .range(otherOffset, otherOffset + 999);
+            if (otherError) throw otherError;
+            otherRows = [...otherRows, ...(data || [])];
+            otherLast = data?.length || 0;
+            otherOffset += 1000;
+          } while (otherLast === 1000);
+        }
+        otherCycleRef.current = otherRows.map(row => ({ ...mapSchedFromDB(row), otherCycle: true }));
+        setOtherCycleSchedules(otherCycleRef.current);
+      } catch (otherError) {
+        console.warn('No se pudieron cargar los horarios de otros ciclos:', otherError);
+        otherCycleRef.current = [];
+        setOtherCycleSchedules([]);
+      }
 
       // Load Local Institutional References (No DB)
       try {
@@ -1372,7 +1447,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const { data, error } = await supabase
         .from('schedules')
         .select('*')
-        .eq('periodo', ACTIVE_PERIODO)
+        .in('periodo', ACTIVE_PERIODOS)
         .order('id')
         .range(offset, offset + limit - 1);
       if (error) throw error;
@@ -1561,7 +1636,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
     setNrcCatalog(prev => {
       const map = new Map<string, NrcCatalogEntry>(prev.map(e => [`${e.periodo}|${e.nrc}`, e] as [string, NrcCatalogEntry]));
-      entries.filter(e => e.periodo === ACTIVE_PERIODO).forEach(e => map.set(`${e.periodo}|${e.nrc}`, e));
+      entries.filter(e => ACTIVE_PERIODOS.includes(e.periodo)).forEach(e => map.set(`${e.periodo}|${e.nrc}`, e));
       return [...map.values()].sort((a, b) => a.nrc.localeCompare(b.nrc));
     });
   }, []);
@@ -1688,7 +1763,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const { data, error } = await supabase
       .from('schedules')
       .select('*')
-      .eq('periodo', ACTIVE_PERIODO)
+      .in('periodo', ACTIVE_PERIODOS)
       .or(`nrc.ilike.%${query}%,course_name.ilike.%${query}%,course_code.ilike.%${query}%`)
       .limit(30);
 
@@ -1756,16 +1831,19 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     return weeks;
   }, [getAuditCutoffDate]);
 
+  const liveOtherCycleIndex = React.useMemo(() => buildInstructorScheduleIndex<ProcessedSchedule>(otherCycleSchedules), [otherCycleSchedules]);
+
   const liveAuditByInstructor = React.useMemo(() => {
     const map = new Map<string, { isAuditOk: boolean; hasData: boolean; issues: { week: string; reasons: string[] }[] }>();
     const cutoff = getAuditCutoffDate();
     instructors.forEach(inst => {
       if (inst.name.startsWith('INST.')) return;
-      const instSchedules = getInstructorSchedules<ProcessedSchedule>(inst, liveAuditIndex);
-      if (instSchedules.length === 0) {
+      const ownSchedules = getInstructorSchedules<ProcessedSchedule>(inst, liveAuditIndex);
+      if (ownSchedules.length === 0) {
         map.set(inst.id, { isAuditOk: false, hasData: false, issues: [] });
         return;
       }
+      const instSchedules = addOtherCycleRows(ownSchedules, getInstructorSchedules<ProcessedSchedule>(inst, liveOtherCycleIndex));
 
       let totalWeeksChecked = 0;
       let weeksOk = 0;
@@ -1793,7 +1871,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       map.set(inst.id, { isAuditOk, hasData: true, issues });
     });
     return map;
-  }, [instructors, liveAuditIndex, liveAuditSemesterWeeks, holidays, getAuditCutoffDate, extraHoursConfigsByInstructor]);
+  }, [instructors, liveAuditIndex, liveOtherCycleIndex, liveAuditSemesterWeeks, holidays, getAuditCutoffDate, extraHoursConfigsByInstructor]);
 
   // Mapas normalizados para acceso O(1) (antes estaban como useMemo inline dentro del
   // objeto value, lo que dificultaba memoizar el value completo).
@@ -1882,6 +1960,9 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     recalculateInstructorAudit,
     syncInstructorIdInSchedules,
     updateAppSetting,
+    cycles,
+    saveCycles,
+    otherCycleSchedules,
     recalculateAllInstructorsAudit,
     getAuditCutoffDate,
     liveAuditByInstructor,
@@ -1900,7 +1981,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     simulationConfig, extraHoursConfig, extraHoursConfigsByInstructor, saveInstructorExtraHoursConfig, setInstructorHEAssignment, startSimulation, endSimulation,
     importScheduleToSimulation, applySimulation, prepareApplyPlan, saveScenario, updateScenario, loadScenario,
     currentScenarioId, currentScenarioName,
-    recalculateInstructorAudit, syncInstructorIdInSchedules, updateAppSetting,
+    recalculateInstructorAudit, syncInstructorIdInSchedules, updateAppSetting, cycles, saveCycles, otherCycleSchedules,
     recalculateAllInstructorsAudit, getAuditCutoffDate, liveAuditByInstructor, notify
   ]);
 

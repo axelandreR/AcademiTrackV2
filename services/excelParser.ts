@@ -598,7 +598,8 @@ export const parseAdminTasksRecovery = async (file: File): Promise<ProcessedSche
           }
 
           // ID Determinístico: Evita duplicados al re-subir el mismo archivo
-          const deterministicId = `rec-admin-${instructorId}-${days.join('')}-${startTime.replace(':', '')}-${endTime.replace(':', '')}-${finalCategory}`;
+          // El periodo va en el ID para que recuperar en otro ciclo no sobrescriba estas filas.
+          const deterministicId = `rec-admin-${ACTIVE_PERIODO === '202620' ? '' : `${ACTIVE_PERIODO}-`}${instructorId}-${days.join('')}-${startTime.replace(':', '')}-${endTime.replace(':', '')}-${finalCategory}`;
 
           recovered.push({
             id: deterministicId,
@@ -817,7 +818,7 @@ export const parseScheduleRecovery = async (file: File): Promise<ProcessedSchedu
             if (existing) {
               existing.endDate = task.endDate;
             } else {
-              const deterministicId = `rec-vis-${instructorId}-${task.days.join('')}-${task.startTime.replace(':', '')}-${weekIdx}-${task.category}`;
+              const deterministicId = `rec-vis-${ACTIVE_PERIODO === '202620' ? '' : `${ACTIVE_PERIODO}-`}${instructorId}-${task.days.join('')}-${task.startTime.replace(':', '')}-${weekIdx}-${task.category}`;
               consolidated.push({
                 id: deterministicId,
                 courseCode: '',
