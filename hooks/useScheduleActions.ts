@@ -4,7 +4,7 @@ import JSZip from 'jszip';
 import { useData } from '../context/DataContext';
 import { ProcessedSchedule, ScheduleCategory, ModalityType, ExportConfig, ViewType } from '../types';
 import { generateScheduleExcel, generateAdminTasksExcel } from '../services/excelExporter';
-import { CUT_OFF_DATE, SEMESTER_END_DATE } from '../constants';
+import { CUT_OFF_DATE, SEMESTER_END_DATE, ACTIVE_PERIODO } from '../constants';
 import { timeToMinutes } from '../utils/timeUtils';
 import { belongsToInstructor, resolveInstructorByName } from '../services/businessRules';
 
@@ -197,7 +197,7 @@ export const useScheduleActions = (
             color: 'bg-slate-100',
             weeklyHours: duration / 60,
             aforo: 0,
-            periodo: allSchedules[0]?.periodo || '202510',
+            periodo: ACTIVE_PERIODO,
             semestre: 'N/A',
             category,
             isAdministrative: true,

@@ -1,3 +1,4 @@
+import { AcademicCycle, DEFAULT_CYCLES, parseCycleDate, resolveCycle } from './services/academicCycles';
 
 import React from 'react';
 
@@ -36,14 +37,26 @@ export const COLORS = [
 
 export const CONTRACT_HOURS_TC = 46.0;
 
-// Periodo activo: la app solo trabaja con horarios de este periodo (se actualiza al
-// iniciar cada semestre). Otros periodos (ej. 202610) quedan en Supabase pero no se
-// cargan en memoria, para no arrastrar datos ni lentitud de semestres cerrados.
-export const ACTIVE_PERIODO = '202620';
+// Ciclo académico en pantalla. Son "let" a propósito: applyCycle() los cambia al cargar los
+// ciclos guardados en la base (antes de leer los horarios) y los import ven el valor nuevo.
+// No copiarlos en constantes a nivel de módulo, porque quedarían con el valor inicial.
+export let ACTIVE_CYCLE: AcademicCycle = resolveCycle(DEFAULT_CYCLES);
+/** Periodos que se cargan y muestran. Otros quedan en Supabase sin cargarse en memoria. */
+export let ACTIVE_PERIODOS: string[] = ACTIVE_CYCLE.periodos;
+/** Periodo principal: con él se guarda lo que se crea dentro de la app. */
+export let ACTIVE_PERIODO: string = ACTIVE_PERIODOS[0];
+export let SEMESTER_START_DATE = parseCycleDate(ACTIVE_CYCLE.start);
+export let SEMESTER_END_DATE = parseCycleDate(ACTIVE_CYCLE.end);
+export let CUT_OFF_DATE = parseCycleDate(ACTIVE_CYCLE.taskCutoff);
 
-export const SEMESTER_START_DATE = new Date(2026, 7, 17);  // 17/08/2026
-export const SEMESTER_END_DATE = new Date(2027, 0, 17);    // 17/01/2027
-export const CUT_OFF_DATE = new Date(2026, 11, 31);    // 31/12/2026
+export const applyCycle = (cycle: AcademicCycle) => {
+  ACTIVE_CYCLE = cycle;
+  ACTIVE_PERIODOS = cycle.periodos;
+  ACTIVE_PERIODO = cycle.periodos[0];
+  SEMESTER_START_DATE = parseCycleDate(cycle.start);
+  SEMESTER_END_DATE = parseCycleDate(cycle.end);
+  CUT_OFF_DATE = parseCycleDate(cycle.taskCutoff);
+};
 
 export const LOAD_LIMITS = {
   DAILY_TC: 9.2,

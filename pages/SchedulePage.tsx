@@ -12,7 +12,7 @@ import ExportModal from '../components/ExportModal';
 import { useData } from '../context/DataContext';
 import { ProcessedSchedule, ViewType, AppMode, ScheduleCategory, ModalityType, ExportConfig } from '../types';
 import { isAcademicMetaLoad, isContractualLoad, normalizeNameKey, belongsToInstructor, buildInstructorScheduleIndex, getInstructorSchedules, resolveInstructorByName, isNonPhysicalRoom } from '../services/businessRules';
-import { DAYS_OF_WEEK, SEMESTER_START_DATE, SEMESTER_END_DATE, CUT_OFF_DATE, ACTIVE_PERIODO } from '../constants';
+import { DAYS_OF_WEEK, SEMESTER_START_DATE, SEMESTER_END_DATE, CUT_OFF_DATE, ACTIVE_PERIODOS } from '../constants';
 import { buildInstructorEmailSummary } from '../services/instructorEmailSummary';
 import InstructorEmailModal from '../components/InstructorEmailModal';
 import SkeletonGrid from '../components/SkeletonGrid';
@@ -442,7 +442,7 @@ const SchedulePage: React.FC = () => {
     }, [viewType, selectedFilter, selectedInstructorId, instructorsMap, instructorsByNameMap, instructors]);
     const instructorEmailSummary = useMemo(() => {
         if (!isEmailModalOpen || !resolvedEmailInstructor) return null;
-        return buildInstructorEmailSummary(resolvedEmailInstructor, filteredData, ACTIVE_PERIODO, SEMESTER_START_DATE, SEMESTER_END_DATE);
+        return buildInstructorEmailSummary(resolvedEmailInstructor, filteredData, ACTIVE_PERIODOS.join(', '), SEMESTER_START_DATE, SEMESTER_END_DATE);
     }, [isEmailModalOpen, resolvedEmailInstructor, filteredData]);
 
     return (

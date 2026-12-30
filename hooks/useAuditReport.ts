@@ -17,8 +17,7 @@ export const useAuditReport = (
     // NO es la fecha límite de auditoría configurable de Avance de Horarios — esa es a
     // propósito una vista distinta (ver comentario en DataContext.getAuditCutoffDate).
     const semesterEndDate = useMemo(() => {
-        const raw = settings['semester_end_date'];
-        return raw ? new Date(raw) : new Date(SEMESTER_END_DATE);
+        return new Date(SEMESTER_END_DATE);
     }, [settings]);
 
     const semesterRange = useMemo(() => calculateSemesterRange(schedules, semesterEndDate), [schedules, semesterEndDate]);

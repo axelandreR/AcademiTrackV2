@@ -74,8 +74,7 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
   // en vez de la constante fija — así la grilla y el punto rojo de Docentes nunca discrepan
   // entre sí. Distinta a propósito de la fecha límite de auditoría de Avance de Horarios.
   const semesterEndDateSetting = useMemo(() => {
-    const raw = settings['semester_end_date'];
-    return raw ? new Date(raw) : new Date(SEMESTER_END_DATE);
+    return new Date(SEMESTER_END_DATE);
   }, [settings]);
 
   const [activeEditorTool, setActiveEditorTool] = useState<ScheduleCategory>('asincrona');

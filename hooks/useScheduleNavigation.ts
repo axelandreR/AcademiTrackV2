@@ -14,6 +14,7 @@ export const useScheduleNavigation = (allSchedules: ProcessedSchedule[], setting
     const [currentWeekStart, setCurrentWeekStart] = useState<Date>(() => {
         const today = new Date();
         if (today < semesterStart) return getStartOfWeek(semesterStart);
+        if (today > semesterEnd) return getStartOfWeek(semesterEnd); // ciclo ya cerrado
         return getStartOfWeek(today);
     });
 

@@ -1,5 +1,5 @@
 
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   FileDown, Search, ArrowLeft, BarChart4, Download, Scale
 } from 'lucide-react';
@@ -50,7 +50,17 @@ const ReportsDashboard: React.FC<ReportsDashboardProps> = ({ schedules, instruct
   // --- Custom Hooks ---
   // --- Custom Hooks ---
   const { auditData, stats, semesterRange } = useAuditReport(schedules, instructors, holidays);
-  const { conflictData } = useConflictReport(schedules, semesterRange, holidaysMap, instructors);
+  // Los cruces se revisan también contra otros ciclos en las semanas que se superponen.
+  const { otherCycleSchedules } = useData();
+  const conflictRows = useMemo(() => [
+    ...schedules,
+    ...otherCycleSchedules.map(s => ({ ...s, courseName: `${s.courseName} [${s.periodo}]` }))
+  ], [schedules, otherCycleSchedules]);
+  const { conflictData: allConflicts } = useConflictReport(conflictRows, semesterRange, holidaysMap, instructors);
+  const conflictData = useMemo(() => {
+    const external = new Set(otherCycleSchedules.map(s => s.id));
+    return allConflicts.filter(c => !(external.has(c.taskA.id) && external.has(c.taskB.id)));
+  }, [allConflicts, otherCycleSchedules]);
 
   const { reconciliationResults } = useReconciliationReport(schedules, institutionalReferences, true);
 

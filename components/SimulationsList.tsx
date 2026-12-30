@@ -5,7 +5,7 @@ import { supabase } from '../supabaseClient';
 import { Play, Trash2, Calendar, FileText, ShieldCheck } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import ConfirmDialog from './ConfirmDialog';
-import { ACTIVE_PERIODO } from '../constants';
+import { ACTIVE_PERIODOS, ACTIVE_CYCLE } from '../constants';
 
 /** El escenario no guarda su periodo aparte — se toma del primer horario que contiene. */
 const derivePeriodo = (scenario: Scenario): string => scenario.data?.schedules?.[0]?.periodo || 'Sin periodo';
@@ -19,7 +19,7 @@ const SimulationsList: React.FC = () => {
     const [pendingLoadId, setPendingLoadId] = useState<string | null>(null);
     // Por defecto solo el periodo activo, para no amontonar borradores viejos de
     // periodos ya cerrados (ej. 202610) junto con los del periodo en curso.
-    const [periodoFilter, setPeriodoFilter] = useState<string>(ACTIVE_PERIODO);
+    const [periodoFilter, setPeriodoFilter] = useState<string>('cycle');
 
     const fetchScenarios = async () => {
         setIsLoading(true);
@@ -93,7 +93,9 @@ const SimulationsList: React.FC = () => {
         [scenarios]
     );
     const filteredScenarios = useMemo(
-        () => periodoFilter === 'all' ? scenarios : scenarios.filter(s => derivePeriodo(s) === periodoFilter),
+        () => periodoFilter === 'all' ? scenarios
+            : periodoFilter === 'cycle' ? scenarios.filter(s => ACTIVE_PERIODOS.includes(derivePeriodo(s)))
+            : scenarios.filter(s => derivePeriodo(s) === periodoFilter),
         [scenarios, periodoFilter]
     );
 
@@ -110,6 +112,12 @@ const SimulationsList: React.FC = () => {
                             className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all border ${periodoFilter === 'all' ? 'bg-indigo-600 text-white border-indigo-600 shadow-md' : 'bg-white text-slate-500 border-slate-200 hover:border-indigo-300'}`}
                         >
                             Todos los periodos
+                        </button>
+                        <button
+                            onClick={() => setPeriodoFilter('cycle')}
+                            className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all border ${periodoFilter === 'cycle' ? 'bg-indigo-600 text-white border-indigo-600 shadow-md' : 'bg-white text-slate-500 border-slate-200 hover:border-indigo-300'}`}
+                        >
+                            Ciclo {ACTIVE_CYCLE.name}
                         </button>
                         {periodos.map(p => (
                             <button

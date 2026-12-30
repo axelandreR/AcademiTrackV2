@@ -1,3 +1,4 @@
+import { SEMESTER_END_DATE } from '../constants';
 
 import { useCallback, useMemo } from 'react';
 import { useData } from '../context/DataContext';
@@ -12,7 +13,7 @@ export const useScheduleCalculations = (currentWeekStart: Date) => {
     // — eso invalidaba el useMemo de la lista lateral de instructores en SchedulePage.tsx
     // en cada render (no solo cuando los datos realmente cambian), causando un bucle de
     // re-render que repetía indefinidamente el escaneo caro de coincidencia por nombre.
-    const semesterEndDate = useMemo(() => new Date(settings['semester_end_date'] || '2027-01-17'), [settings]);
+    const semesterEndDate = useMemo(() => new Date(SEMESTER_END_DATE), [settings]);
 
     // Índices O(n) instructorId -> horarios (ver businessRules.ts). checkInstructorDiscrepancy
     // se llama una vez POR INSTRUCTOR desde la sidebar; sin esto, cada llamada hacía un
