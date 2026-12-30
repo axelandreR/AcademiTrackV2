@@ -6,6 +6,7 @@ import { validateInstructorWeek } from '../services/auditService';
 import { SEMESTER_START_DATE, SEMESTER_END_DATE, ACTIVE_PERIODO, ACTIVE_PERIODOS, ACTIVE_CYCLE, applyCycle } from '../constants';
 import { AcademicCycle, CYCLES_SETTING_KEY, DEFAULT_CYCLES, LEGACY_CYCLE_ID, parseCycles, resolveCycle } from '../services/academicCycles';
 import { belongsToInstructor, findFuzzyNameMatches, isFuzzyNameMatch, normalizeNameKey, buildInstructorScheduleIndex, getInstructorSchedules, resolveInstructorByName } from '../services/businessRules';
+import { addOtherCycleRows } from '../services/otherCycle';
 import { normalizeExtraHoursConfig } from '../services/extraHoursCalculations';
 import { ApplyPlan, planSimulationApply, findDuplicateOccurrences, groupKey } from '../services/simulationReconcile';
 import Toast, { ToastState } from '../components/Toast';
@@ -326,6 +327,8 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [nrcCatalog, setNrcCatalog] = useState<NrcCatalogEntry[]>([]);
   const [cycles, setCycles] = useState<AcademicCycle[]>(DEFAULT_CYCLES);
   const [otherCycleSchedules, setOtherCycleSchedules] = useState<ProcessedSchedule[]>([]);
+  // Copia en ref: la auditoría que se dispara durante la carga aún no ve el estado nuevo.
+  const otherCycleRef = React.useRef<ProcessedSchedule[]>([]);
   const [rooms, setRooms] = useState<RoomData[]>([]);
   const [instructors, setInstructors] = useState<Instructor[]>([]);
   const [holidays, setHolidays] = useState<HolidayData[]>([]);
@@ -392,7 +395,9 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     // El ID es la única fuente de verdad cuando el bloque lo trae; el fuzzy match por
     // nombre solo aplica a bloques legados sin ID (ver belongsToInstructor).
-    const instSchedules = currentSchedules.filter(s => belongsToInstructor(inst, s));
+    const ownSchedules = currentSchedules.filter(s => belongsToInstructor(inst, s));
+    const instSchedules = ownSchedules.length === 0 ? ownSchedules
+      : addOtherCycleRows(ownSchedules, otherCycleRef.current.filter(s => belongsToInstructor(inst, s)));
     let totalWeeksChecked = 0;
     let weeksOk = 0;
     const auditIssues: { week: string, reasons: string[] }[] = [];
@@ -460,10 +465,14 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       current.setDate(current.getDate() + 7);
     }
 
+    const otherIndex = buildInstructorScheduleIndex<ProcessedSchedule>(otherCycleRef.current);
+
     const results = instructors
       .filter(inst => !inst.name.startsWith('INST.'))
       .map(inst => {
-        const instSchedules = getInstructorSchedules<ProcessedSchedule>(inst, index);
+        const ownSchedules = getInstructorSchedules<ProcessedSchedule>(inst, index);
+        const instSchedules = ownSchedules.length === 0 ? ownSchedules
+          : addOtherCycleRows(ownSchedules, getInstructorSchedules<ProcessedSchedule>(inst, otherIndex));
 
         let totalWeeksChecked = 0;
         let weeksOk = 0;
@@ -744,9 +753,11 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             otherOffset += 1000;
           } while (otherLast === 1000);
         }
-        setOtherCycleSchedules(otherRows.map(mapSchedFromDB));
+        otherCycleRef.current = otherRows.map(row => ({ ...mapSchedFromDB(row), otherCycle: true }));
+        setOtherCycleSchedules(otherCycleRef.current);
       } catch (otherError) {
         console.warn('No se pudieron cargar los horarios de otros ciclos:', otherError);
+        otherCycleRef.current = [];
         setOtherCycleSchedules([]);
       }
 
@@ -1820,16 +1831,19 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     return weeks;
   }, [getAuditCutoffDate]);
 
+  const liveOtherCycleIndex = React.useMemo(() => buildInstructorScheduleIndex<ProcessedSchedule>(otherCycleSchedules), [otherCycleSchedules]);
+
   const liveAuditByInstructor = React.useMemo(() => {
     const map = new Map<string, { isAuditOk: boolean; hasData: boolean; issues: { week: string; reasons: string[] }[] }>();
     const cutoff = getAuditCutoffDate();
     instructors.forEach(inst => {
       if (inst.name.startsWith('INST.')) return;
-      const instSchedules = getInstructorSchedules<ProcessedSchedule>(inst, liveAuditIndex);
-      if (instSchedules.length === 0) {
+      const ownSchedules = getInstructorSchedules<ProcessedSchedule>(inst, liveAuditIndex);
+      if (ownSchedules.length === 0) {
         map.set(inst.id, { isAuditOk: false, hasData: false, issues: [] });
         return;
       }
+      const instSchedules = addOtherCycleRows(ownSchedules, getInstructorSchedules<ProcessedSchedule>(inst, liveOtherCycleIndex));
 
       let totalWeeksChecked = 0;
       let weeksOk = 0;
@@ -1857,7 +1871,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       map.set(inst.id, { isAuditOk, hasData: true, issues });
     });
     return map;
-  }, [instructors, liveAuditIndex, liveAuditSemesterWeeks, holidays, getAuditCutoffDate, extraHoursConfigsByInstructor]);
+  }, [instructors, liveAuditIndex, liveOtherCycleIndex, liveAuditSemesterWeeks, holidays, getAuditCutoffDate, extraHoursConfigsByInstructor]);
 
   // Mapas normalizados para acceso O(1) (antes estaban como useMemo inline dentro del
   // objeto value, lo que dificultaba memoizar el value completo).

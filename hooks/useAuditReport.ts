@@ -4,6 +4,7 @@ import { ProcessedSchedule, Instructor, HolidayData } from '../types';
 import { calculateSemesterRange, calculateInstructorAudit, AuditRow } from '../services/auditCalculations';
 import { buildInstructorScheduleIndex, getInstructorSchedules } from '../services/businessRules';
 import { useData } from '../context/DataContext';
+import { addOtherCycleRows } from '../services/otherCycle';
 import { SEMESTER_END_DATE } from '../constants';
 
 export const useAuditReport = (
@@ -11,7 +12,7 @@ export const useAuditReport = (
     instructors: Instructor[],
     holidays: HolidayData[]
 ) => {
-    const { settings, extraHoursConfigsByInstructor } = useData();
+    const { settings, extraHoursConfigsByInstructor, otherCycleSchedules } = useData();
     // Misma fecha de fin de semestre que usa la grilla/Editor (settings.semester_end_date),
     // para que el Reporte Global no discrepe con lo que el usuario ve al editar un horario.
     // NO es la fecha límite de auditoría configurable de Avance de Horarios — esa es a
@@ -27,11 +28,15 @@ export const useAuditReport = (
     // de rendimiento sobre esta misma pantalla — Reporte Global).
     const scheduleIndex = useMemo(() => buildInstructorScheduleIndex<ProcessedSchedule>(schedules), [schedules]);
 
+    const otherIndex = useMemo(() => buildInstructorScheduleIndex<ProcessedSchedule>(otherCycleSchedules), [otherCycleSchedules]);
+
     const auditData: AuditRow[] = useMemo(() => {
-        return instructors.map(inst =>
-            calculateInstructorAudit(inst, getInstructorSchedules<ProcessedSchedule>(inst, scheduleIndex), holidays, semesterRange, semesterEndDate, extraHoursConfigsByInstructor[inst.id] || null)
-        );
-    }, [scheduleIndex, instructors, holidays, semesterRange, semesterEndDate, extraHoursConfigsByInstructor]);
+        return instructors.map(inst => {
+            const own = getInstructorSchedules<ProcessedSchedule>(inst, scheduleIndex);
+            const rows = own.length === 0 ? own : addOtherCycleRows(own, getInstructorSchedules<ProcessedSchedule>(inst, otherIndex));
+            return calculateInstructorAudit(inst, rows, holidays, semesterRange, semesterEndDate, extraHoursConfigsByInstructor[inst.id] || null);
+        });
+    }, [scheduleIndex, otherIndex, instructors, holidays, semesterRange, semesterEndDate, extraHoursConfigsByInstructor]);
 
     const stats = useMemo(() => ({
         total: auditData.length,

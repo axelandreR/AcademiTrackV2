@@ -45,7 +45,7 @@ const SchedulePage: React.FC = () => {
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
     const {
-        allSchedules, data, administrativeTasks, rooms, instructors, holidays,
+        allSchedules, data, administrativeTasks, rooms, instructors, holidays, otherCycleSchedules,
         saveScheduleCloud, deleteScheduleCloud, saveRoomCloud,
         instructorsByNameMap, instructorsMap, roomsMap, settings, loadSchedulesForFilter, globalSchedulesSummary,
         startSimulation, isSimulationMode
@@ -432,6 +432,18 @@ const SchedulePage: React.FC = () => {
         });
     }, [allSchedules, viewType, selectedFilter, selectedInstructorId, instructorsMap, instructorsByNameMap, instructors]);
 
+    // Clases de otros ciclos en las mismas fechas (solo Docente y Ambiente), para ver cruces.
+    const otherCycleData = useMemo(() => {
+        if (!selectedFilter || (viewType !== 'Instructor' && viewType !== 'Aula')) return [];
+        const selectedInstructor = viewType === 'Instructor'
+            ? (selectedInstructorId ? instructorsMap[selectedInstructorId] : resolveInstructorByName(selectedFilter, instructorsByNameMap, instructors))
+            : undefined;
+        return otherCycleSchedules.filter(s => {
+            if (viewType === 'Aula') return !s.isAdministrative && !isNonPhysicalRoom(s.building) && `${s.building} - ${s.room}` === selectedFilter;
+            return selectedInstructor ? belongsToInstructor(selectedInstructor, s) : s.instructor === selectedFilter;
+        });
+    }, [otherCycleSchedules, viewType, selectedFilter, selectedInstructorId, instructorsMap, instructorsByNameMap, instructors]);
+
     // Resumen para correo: tabla de asignaciones + variaciones del patrón de días a lo
     // largo del periodo (ver services/scheduleVariations.ts). Ejecución perezosa: solo se
     // calcula si el modal está abierto.
@@ -528,6 +540,7 @@ const SchedulePage: React.FC = () => {
                             ) : (
                                 <ScheduleGrid
                                     schedules={filteredData}
+                                    otherCycleRows={otherCycleData}
                                     weekStartDate={currentWeekStart}
                                     onEditRecord={(r) => { setEditingRecord(r); setIsModalOpen(true); }}
                                     onDeleteRecord={(id) => setPendingDeleteId(id)}

@@ -17,7 +17,7 @@ export const useScheduleActions = (
     selectedInstructorId?: string
 ) => {
     const {
-        allSchedules, administrativeTasks, instructorsByNameMap, instructorsMap, instructors, holidays,
+        allSchedules, administrativeTasks, instructorsByNameMap, instructorsMap, instructors, holidays, otherCycleSchedules,
         saveScheduleCloud, deleteScheduleCloud, isSimulationMode, extraHoursConfig
     } = useData();
 
@@ -153,7 +153,7 @@ export const useScheduleActions = (
         scanner.setDate(scanner.getDate() + 7);
 
         while (scanner <= finalEndDate) {
-            const collision = allSchedules.find(s => {
+            const collision = [...allSchedules, ...otherCycleSchedules].find(s => {
                 const belongsToSelected = instructor ? belongsToInstructor(instructor, s) : s.instructor === selectedFilter;
                 if (!belongsToSelected || !s.days.includes(day)) return false;
                 const sStart = timeToMinutes(s.startTime);

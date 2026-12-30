@@ -10,6 +10,7 @@ import { getExtraWindowsForDate, splitTaskFragments } from '../services/extraHou
 import DailyJourneyPanel from './DailyJourneyPanel';
 import { ProcessedSchedule, ViewType, AvailabilityWindow, Instructor, ScheduleCategory, AppMode, ModalityType, HolidayData, ExtraHoursConfig } from '../types';
 import { DAYS_OF_WEEK, getTimeSlots, TIME_START, COLORS, CONTRACT_HOURS_TC, getShortLabel, SEMESTER_START_DATE, SEMESTER_END_DATE } from '../constants';
+import { addOtherCycleRows } from '../services/otherCycle';
 import {
   Clock, MapPin, Hash, Video, LayoutDashboard, Table as TableIcon,
   ChevronRight, ChevronLeft, Layers, AlertTriangle, ZoomIn, ZoomOut, Sigma
@@ -25,6 +26,7 @@ import ScheduleLegend from './ScheduleLegend';
 
 interface ScheduleGridProps {
   schedules: ProcessedSchedule[];
+  otherCycleRows?: ProcessedSchedule[];
   weekStartDate: Date;
   onEditRecord?: (record: ProcessedSchedule) => void;
   onDeleteRecord?: (id: string) => void;
@@ -48,8 +50,11 @@ interface ScheduleGridProps {
 
 type InstructorType = 'TC' | 'TP';
 
+const NO_ROWS: ProcessedSchedule[] = [];
+
 const ScheduleGrid: React.FC<ScheduleGridProps> = ({
   schedules,
+  otherCycleRows = NO_ROWS,
   weekStartDate,
   onEditRecord,
   onDeleteRecord,
@@ -152,6 +157,8 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
   // modal, `isExtra` y el horario recortado se guardarían dentro de la simulación y el
   // bloque quedaría gris para siempre, aunque se quite la HE.
   const originalScheduleById = useMemo(() => new Map(schedules.map(s => [s.id, s])), [schedules]);
+  // Lo propio más lo de otros ciclos en las mismas fechas. Editar sigue operando solo sobre `schedules`.
+  const rows = useMemo(() => addOtherCycleRows(schedules, otherCycleRows), [schedules, otherCycleRows]);
 
   useEffect(() => {
     if (!isResizing) return;
@@ -211,22 +218,22 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
     return datesOfWeek.map((day) => ({
       key: day.key,
       journey: computeDailyJourney(
-        schedules.filter(s => isScheduleActiveOnDate(s, day.date, day.key)),
+        rows.filter(s => isScheduleActiveOnDate(s, day.date, day.key)),
         instructorType
       ),
     }));
-  }, [isInstructorView, datesOfWeek, schedules, instructorType]);
+  }, [isInstructorView, datesOfWeek, rows, instructorType]);
 
   // Horas pedagógicas por día y de la semana (solo vista Docente) — mismo criterio que la
   // Meta de Horas Académicas de la auditoría (ver services/pedagogicalHours.ts).
   const weekHP = useMemo(() => {
     if (!isInstructorView) return null;
-    return calculateWeekPedagogicalHours(datesOfWeek[0].date, schedules, semesterEndDateSetting, currentInstructorExtraHoursConfig);
-  }, [isInstructorView, datesOfWeek, schedules, semesterEndDateSetting, currentInstructorExtraHoursConfig]);
+    return calculateWeekPedagogicalHours(datesOfWeek[0].date, rows, semesterEndDateSetting, currentInstructorExtraHoursConfig);
+  }, [isInstructorView, datesOfWeek, rows, semesterEndDateSetting, currentInstructorExtraHoursConfig]);
 
   const stats = useMemo(() => {
     const weekStart = datesOfWeek[0].date;
-    const week = calculateWeeklyAudit(instructorType, weekStart, schedules, holidays, semesterEndDateSetting, false, currentInstructorExtraHoursConfig, currentInstructorMeta || null);
+    const week = calculateWeeklyAudit(instructorType, weekStart, rows, holidays, semesterEndDateSetting, false, currentInstructorExtraHoursConfig, currentInstructorMeta || null);
 
     // Una semana está fuera si es después del fin o antes del inicio del semestre
     const isWeekOutOfSemester = datesOfWeek[0].date > semesterEndDateSetting || datesOfWeek[datesOfWeek.length - 1].date < SEMESTER_START_DATE;
@@ -266,7 +273,7 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
       // TP compara contra Horas Académicas, no contra el ARCHIVO crudo (ver auditCalculations.ts).
       isDeficit: hasAcademicDiscrepancy && week.academicReal < (instructorType === 'TC' ? week.academicMeta : week.academicHoursMeta) - 0.01
     };
-  }, [schedules, datesOfWeek, instructorType, holidays, simulationConfig, semesterEndDateSetting, currentInstructorExtraHoursConfig, currentInstructorMeta?.hasExtraHoursAssigned, currentInstructorMeta?.hasExtraHoursAssignedStart, currentInstructorMeta?.hasExtraHoursAssignedEnd]);
+  }, [rows, datesOfWeek, instructorType, holidays, simulationConfig, semesterEndDateSetting, currentInstructorExtraHoursConfig, currentInstructorMeta?.hasExtraHoursAssigned, currentInstructorMeta?.hasExtraHoursAssignedStart, currentInstructorMeta?.hasExtraHoursAssignedEnd]);
 
   const auditObservations = useMemo(() => {
     const list: { date: Date; type: 'academic' | 'contractual' | 'daily' | 'journey'; meta: number; real: number }[] = [];
@@ -281,7 +288,7 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
     let scannerDate = new Date(SEMESTER_START_DATE);
 
     while (scannerDate <= semesterEndDateSetting) {
-      const week = calculateWeeklyAudit(instructorType, scannerDate, schedules, holidays, semesterEndDateSetting, false, currentInstructorExtraHoursConfig, currentInstructorMeta || null);
+      const week = calculateWeeklyAudit(instructorType, scannerDate, rows, holidays, semesterEndDateSetting, false, currentInstructorExtraHoursConfig, currentInstructorMeta || null);
 
       if (week.hasDailyBreach) {
         for (let d = 0; d < 7; d++) {
@@ -290,7 +297,7 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
           if (current > semesterEndDateSetting || isHoliday(current)) continue;
 
           const dayKey = DAYS_OF_WEEK[(current.getDay() + 6) % 7].key;
-          const dayTasks = schedules.filter(s => isScheduleActiveOnDate(s, current, dayKey));
+          const dayTasks = rows.filter(s => isScheduleActiveOnDate(s, current, dayKey));
           const dExtraWindows = currentInstructorExtraHoursConfig ? getExtraWindowsForDate(currentInstructorExtraHoursConfig, current, dayKey) : [];
           const dayMin = dayTasks.reduce((sum, s) => {
             if (!isContractualLoad(s)) return sum;
@@ -329,7 +336,7 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
         current.setDate(scannerDate.getDate() + d);
         if (current > semesterEndDateSetting || isHoliday(current)) continue;
         const dayKey = DAYS_OF_WEEK[(current.getDay() + 6) % 7].key;
-        const dayTasks = schedules.filter(s => isScheduleActiveOnDate(s, current, dayKey));
+        const dayTasks = rows.filter(s => isScheduleActiveOnDate(s, current, dayKey));
         weekJourneyHours += computeDailyJourney(dayTasks, instructorType).totalHours;
         if (getDayIncongruence(dayTasks, instructorType)) weekHasJourneyIncongruence = true;
       }
@@ -340,7 +347,7 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
       scannerDate.setDate(scannerDate.getDate() + 7);
     }
     return list;
-  }, [schedules, selectedFilterName, isInstructorView, holidays, instructorType, showAuditModal, semesterEndDateSetting, currentInstructorExtraHoursConfig, currentInstructorMeta?.hasExtraHoursAssigned, currentInstructorMeta?.hasExtraHoursAssignedStart, currentInstructorMeta?.hasExtraHoursAssignedEnd]);
+  }, [rows, selectedFilterName, isInstructorView, holidays, instructorType, showAuditModal, semesterEndDateSetting, currentInstructorExtraHoursConfig, currentInstructorMeta?.hasExtraHoursAssigned, currentInstructorMeta?.hasExtraHoursAssignedStart, currentInstructorMeta?.hasExtraHoursAssignedEnd]);
 
   // Cruces de horario del propio instructor (entre clases, tareas administrativas, o
   // ambas) — antes solo eran visibles como borde rojo en la grilla, semana por semana,
@@ -350,11 +357,11 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
   const scheduleConflicts = useMemo(() => {
     if (!showAuditModal || !isInstructorView || !selectedFilterName || simulationConfig?.ignoreAudit) return [];
     return detectInstructorConflicts(
-      schedules,
+      rows,
       { start: SEMESTER_START_DATE, end: semesterEndDateSetting },
       selectedFilterName
     );
-  }, [schedules, selectedFilterName, isInstructorView, showAuditModal, simulationConfig, semesterEndDateSetting]);
+  }, [rows, selectedFilterName, isInstructorView, showAuditModal, simulationConfig, semesterEndDateSetting]);
 
   useEffect(() => {
     if (isInstructorView) onDeficitStatusChange?.(stats.hasAuditWarning);
@@ -363,17 +370,17 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
 
   const visibleTimeSlots = useMemo(() => {
     if (isEditorMode) return allTimeSlots;
-    if (!isInstructorView || (schedules.length === 0) || allTimeSlots.length === 0) return allTimeSlots;
+    if (!isInstructorView || (rows.length === 0) || allTimeSlots.length === 0) return allTimeSlots;
     // Tope dinámico atado al último slot real de getTimeSlots() (ver constants.tsx —
     // SCHEDULE_GRID_TIME_END) en vez de un "22:30" fijo: ese hardcode ocultaba en la
     // propia grilla (fuera de modo Editor) cualquier tarea que terminara más tarde, aunque
     // sí existiera en los datos — el mismo techo que causaba que el Excel exportado
     // descartara esos bloques.
     const lastSlotMinutes = timeToMinutes(allTimeSlots[allTimeSlots.length - 1].label);
-    const latestMinutes = schedules.reduce((max, s) => Math.max(max, timeToMinutes(s.endTime)), 0);
+    const latestMinutes = rows.reduce((max, s) => Math.max(max, timeToMinutes(s.endTime)), 0);
     const clipLimitMinutes = latestMinutes > 0 ? Math.min(lastSlotMinutes, latestMinutes + 60) : lastSlotMinutes;
     return allTimeSlots.filter(slot => timeToMinutes(slot.label) <= clipLimitMinutes);
-  }, [allTimeSlots, schedules, isInstructorView, isEditorMode]);
+  }, [allTimeSlots, rows, isInstructorView, isEditorMode]);
 
   const TOTAL_GRID_HEIGHT = (visibleTimeSlots.length * SLOT_HEIGHT);
 
@@ -396,13 +403,13 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
     let requestedDuration = activeEditorTool === 'asincrona' ? 15 : (activeEditorTool === 'refrigerio' ? 45 : 60);
     const targetDayObj = datesOfWeek.find(d => d.key === dayKey);
     if (!targetDayObj) return;
-    const existingAtStart = schedules.find(s => {
+    const existingAtStart = rows.find(s => {
       if (!isScheduleActiveOnDate(s, targetDayObj.date, dayKey)) return false;
       const sStart = timeToMinutes(s.startTime); const sEnd = timeToMinutes(s.endTime);
       return startMin >= sStart && startMin < sEnd;
     });
     if (existingAtStart) return;
-    const nextTask = schedules.filter(s => isScheduleActiveOnDate(s, targetDayObj.date, dayKey)).filter(s => timeToMinutes(s.startTime) > startMin).sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime))[0];
+    const nextTask = rows.filter(s => isScheduleActiveOnDate(s, targetDayObj.date, dayKey)).filter(s => timeToMinutes(s.startTime) > startMin).sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime))[0];
     if (nextTask) {
       const availableGap = timeToMinutes(nextTask.startTime) - startMin;
       if (availableGap < 15) return;
@@ -610,7 +617,7 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
                         )}
 
                         {(() => {
-                          const rawDayTasks = schedules.filter(s => isScheduleActiveOnDate(s, day.date, day.key));
+                          const rawDayTasks = rows.filter(s => isScheduleActiveOnDate(s, day.date, day.key));
 
                           // --- Lógica de Split para Horas Extras ---
                           let dayTasks: (ProcessedSchedule & { isExtra?: boolean })[] = [];
@@ -621,6 +628,7 @@ const ScheduleGrid: React.FC<ScheduleGridProps> = ({
 
                           if (extraWindows.length > 0) {
                             rawDayTasks.forEach(task => {
+                              if (task.otherCycle) { dayTasks.push(task); return; }
                               const taskStart = timeToMinutes(task.startTime);
                               const taskEnd = timeToMinutes(task.endTime);
                               splitTaskFragments(taskStart, taskEnd, extraWindows).forEach(frag => {

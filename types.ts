@@ -108,6 +108,8 @@ export type ScheduleCategory = 'clase' | 'asincrona' | 'preparacion' | 'refriger
 export type ModalityType = 'presencial' | 'virtual';
 
 export interface ProcessedSchedule {
+  /** Fila de otro ciclo mostrada por coincidir en fechas: solo lectura. */
+  otherCycle?: boolean;
   id: string;
   courseCode: string;
   courseName: string;

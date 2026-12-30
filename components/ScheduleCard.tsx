@@ -79,12 +79,13 @@ const ScheduleCard: React.FC<ScheduleCardProps> = ({
             role="button"
             tabIndex={0}
             aria-label={`${sched.courseName}, ${sched.startTime} a ${sched.endTime}${sched.instructor ? `, ${sched.instructor}` : ''}${sched.building ? `, ${sched.building} - ${sched.room}` : ''}${sched.tempHEActive ? ', Cobertura Temporal HE' : ''}`}
-            className={`absolute left-[5px] right-[5px] p-2.5 rounded-2xl border-l-[6px] shadow-lg overflow-hidden transition-all hover:scale-[1.015] hover:z-[60] cursor-pointer flex flex-col group z-30 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:z-[60] ${catColor} ${overlapClass} ${tempHERingClass}`}
+            className={`absolute left-[5px] right-[5px] p-2.5 rounded-2xl border-l-[6px] shadow-lg overflow-hidden transition-all hover:scale-[1.015] hover:z-[60] cursor-pointer flex flex-col group z-30 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:z-[60] ${catColor} ${overlapClass} ${tempHERingClass} ${sched.otherCycle ? 'border-dashed !left-[45%] !z-40 !cursor-default' : ''}`}
+            title={sched.otherCycle ? `Periodo ${sched.periodo} (otro ciclo, solo lectura)` : undefined}
             style={{ top: `${getPosition(sched.startTime)}rem`, height: `${getDurationHeight(sched.startTime, sched.endTime)}rem`, margin: '1px 0' }}
-            onClick={(e) => { e.stopPropagation(); onEditRecord?.(sched); }}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); onEditRecord?.(sched); } }}
+            onClick={(e) => { e.stopPropagation(); if (!sched.otherCycle) onEditRecord?.(sched); }}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); if (!sched.otherCycle) onEditRecord?.(sched); } }}
         >
-            <div className="absolute top-1.5 right-1.5 flex space-x-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 z-[80] transition-opacity">
+            <div className="absolute top-1.5 right-1.5 flex space-x-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 z-[80] transition-opacity" hidden={sched.otherCycle}>
                 {(sched.isAdministrative || sched.courseName === 'REV Y CALIF CUADERNOS INFORME' || isHolidayDay || isSimulationMode) && onIndividualizeTask && sched.startDate.getTime() !== sched.endDate.getTime() && (
                     <button onClick={(e) => { e.stopPropagation(); onIndividualizeTask(sched.id, day.date); }} className="p-1.5 bg-black/5 hover:bg-blue-600 hover:text-white rounded-lg transition-all" title={isSimulationMode ? 'Cortar bloque (solo en esta simulación)' : 'Individualizar (Desencadenar)'}><Link2Off size={12} /></button>
                 )}
@@ -92,6 +93,7 @@ const ScheduleCard: React.FC<ScheduleCardProps> = ({
                     <button onClick={(e) => { e.stopPropagation(); onDeleteRecord(sched.id); }} className="p-1.5 bg-black/5 hover:bg-rose-500 hover:text-white rounded-lg transition-all" title="Eliminar" aria-label={`Eliminar ${sched.courseName}`}><Trash2 size={12} /></button>
                 )}
             </div>
+            {sched.otherCycle && <span className="self-start shrink-0 text-[8px] font-black bg-slate-900 text-white px-1.5 py-0.5 rounded-full tracking-wide mb-0.5">{sched.periodo}</span>}
             {!sched.isAdministrative ? (
                 <>
                     <div className="flex justify-between items-center gap-1 font-black uppercase text-[8px] opacity-80 mb-1 shrink-0">
